@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **OpenPGP v6 key generation (RFC 9580, experimental, opt-in)** via `--v6` (or the advanced-mode GUI checkbox): 256-bit fingerprints, native Ed25519 (27) / X25519 (25) algorithm tags, a Direct Key signature carrying key flags/features/preferences, SEIPDv2 feature + preferred AEAD ciphersuites, RSA keys of at least 3072 bits, and AEAD-protected (OCB/AES-256/Argon2) secret keys. Default key generation remains v4 for gpg interoperability
+- **Post-quantum key generation (RFC 9980, experimental, opt-in)**: `--pqc` (ML-DSA-65+Ed25519 master/signing subkey + ML-KEM-768+X25519 encryption subkey), `--pqc-high` (ML-DSA-87+Ed448 + ML-KEM-1024+X448) and `--pqc-enc-subkey` (ML-KEM-768+X25519 subkey on a v4 key, RFC 9980 Appendix A.2). ML-DSA, SLH-DSA and ML-KEM can also be requested explicitly via `--master`/`--subkey`; SLH-DSA signatures are large (7.9–29.8 kB) and never used by the presets
+- CLI `#id` key selection now accepts full 40-hex (v4) and 64-hex (v6) fingerprints in addition to 8/16-hex key IDs and 32-hex fingerprint suffixes
+- GUI: v6 checkbox (advanced mode, or when v6/PQC is requested on the command line), dynamic algorithm combos for PQC algorithms, and preset application for `--pqc`/`--pqc-high`/`--pqc-enc-subkey`; `ML-KEM-768+X25519` is also offered as a subkey on v4 keys
+- Reading, decrypting and verifying foreign v6/PQC material is always enabled, regardless of the generation flags
 - **Session-encrypted temp files** (`SecureTempFile`): decrypted literal data and tar staging areas are encrypted with ChaCha20-Poly1305 under a random per-JVM session key — plaintext is never written to disk in clear; orphans from `kill -9` hold ciphertext only
 - **ZipCodec**: streaming TarArchive → ZIP export (DEFLATE) with POSIX permissions, mtime, owner/group and symlinks (Info-ZIP format)
 - CLI `--zip FILE` flag to save message attachments as a single ZIP archive (alternative to `--output-dir`)
@@ -35,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Bouncy Castle 1.86 → 1.87 (adds RFC 9980 post-quantum algorithms and the
+  `JcaAEADSecretKeyEncryptorBuilder` needed for v6 secret keys). Verified with v4 and v6
+  sign/encrypt/decrypt, ML-DSA/ML-KEM/SLH-DSA round-trips, password layers, custom AEAD
+  tags 100-104, XZ compression, tar+symlink round-trip and the RFC 9980 A.1–A.5 test vectors
+- Key IDs are now displayed as 16 hex digits (`0x%016X`) in `--list`, decrypt metadata and
+  GUI messages; the short 8-hex form is still accepted for selection
+- `PGPKeyInfo.toString()` omits the bit length for algorithms where it is meaningless
+  (post-quantum keys)
 - Bouncy Castle 1.84 → 1.86 (security: 32 CVEs fixed in 1.85 including OpenPGP
   CFB quick-check oracle, inline-signature policy, AEAD final tag, Argon2 S2K and
   user-attribute DoS paths; side-channel hardening in 1.86). Compat fix:
@@ -61,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- v6 secret keys with a wrong or missing passphrase now report
+  `password required for secret key 0x…` instead of leaking
+  `Exception recovering AEAD protected private key material`; the AEAD failure is translated
+  to `PassphraseRequiredException` like the v4 checksum-mismatch path
 - Key generation now emits Issuer Fingerprint (subpkt 33) in self-certifications, subkey bindings and extra user-ID certifications, plus the Features/MDC flag (subpkt 30) in self-certifications — keys import cleanly and signatures verify in gpg, Kleopatra and Thunderbird
 - Document signatures now carry Issuer Key ID + Issuer Fingerprint unhashed subpackets (both plain and tar paths)
 - One-pass `nested` flag is now `true` for all but the last signer (multi-signer messages per RFC 4880 §5.4)
