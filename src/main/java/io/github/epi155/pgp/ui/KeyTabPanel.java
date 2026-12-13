@@ -2,6 +2,7 @@ package io.github.epi155.pgp.ui;
 
 import io.github.epi155.pgp.model.GeneratedKey;
 import io.github.epi155.pgp.model.KeyConfig;
+import io.github.epi155.pgp.model.KeyGenOptions;
 import io.github.epi155.pgp.model.PGPKeyInfo;
 import io.github.epi155.pgp.service.KeyGeneratorService;
 import io.github.epi155.pgp.service.KeyringLoader;
@@ -27,6 +28,13 @@ public class KeyTabPanel extends JPanel {
             "RSA 2048", "RSA 3072", "RSA 4096", "EC secp256r1", "EC secp384r1", "EC secp521r1",
             "EC brainpoolP256r1", "EC brainpoolP384r1", "EC brainpoolP512r1", "Ed25519", "Ed448",
             "X25519", "X448"};
+    /** RFC 9980 signing algorithms; only offered when v6 is enabled. */
+    private static final String[] PQC_SIGN_ALGOS = {
+            "ML-DSA-65+Ed25519", "ML-DSA-87+Ed448",
+            "SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-256s"};
+    /** RFC 9980 KEM algorithm that may also be used on a v4 key. */
+    private static final String KEM_768 = "ML-KEM-768+X25519";
+    private static final String KEM_1024 = "ML-KEM-1024+X448";
 
     private final JTextField userIdField;
     private final List<UserIDRow> uidRows = new ArrayList<>();
@@ -46,10 +54,18 @@ public class KeyTabPanel extends JPanel {
     private JPanel extraUidsPanel;
     private final boolean curve448Enabled;
     private final boolean advanced;
+    private final KeyGenOptions options;
+    private JCheckBox v6CheckBox;
+    private JLabel v6Warning;
 
     public KeyTabPanel(boolean advanced, boolean curve448Enabled) {
+        this(advanced, curve448Enabled, new KeyGenOptions());
+    }
+
+    public KeyTabPanel(boolean advanced, boolean curve448Enabled, KeyGenOptions options) {
         this.curve448Enabled = curve448Enabled;
         this.advanced = advanced;
+        this.options = options != null ? options : new KeyGenOptions();
         setLayout(new BorderLayout(10, 10));
         setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
@@ -85,12 +101,29 @@ public class KeyTabPanel extends JPanel {
         configPanel.add(Box.createVerticalStrut(10), c);
         gy++;
 
+        if (advanced || options.requiresV6()) {
+            JPanel v6Panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 2));
+            v6CheckBox = new JCheckBox("Generate version 6 key (RFC 9580, experimental)",
+                    options.requiresV6());
+            v6CheckBox.setToolTipText("v6 keys carry a 256-bit fingerprint and may use v2 SEIPD;"
+                    + " gpg cannot read them yet");
+            v6CheckBox.addActionListener(e -> refreshAlgoCombos());
+            v6Panel.add(v6CheckBox);
+            v6Warning = new JLabel("<html><span style='color:#B06000'>v6/PQC keys are experimental:"
+                    + " gpg does not read them, Sequoia 2.4+ does.</span></html>");
+            v6Warning.setVisible(v6CheckBox.isSelected());
+            v6Panel.add(v6Warning);
+            c.gridy = gy; c.gridwidth = 2;
+            configPanel.add(v6Panel, c);
+            gy++;
+        }
+
         c.gridy = gy; c.gridwidth = 1;
         TitledBorder masterBorder = BorderFactory.createTitledBorder("Master Key");
         JPanel masterPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 2));
         masterPanel.setBorder(masterBorder);
 
-        masterAlgoCombo = new JComboBox<>(filterCurve448(MASTER_ALGOS, curve448Enabled));
+        masterAlgoCombo = new JComboBox<>(masterAlgos());
         masterAlgoCombo.addActionListener(e -> updateMasterCheckboxes());
         masterPanel.add(new JLabel("Type:"));
         masterPanel.add(masterAlgoCombo);
@@ -173,6 +206,74 @@ public class KeyTabPanel extends JPanel {
         add(splitPane, BorderLayout.CENTER);
 
         addSubKeyRow();
+
+        if (options.pqc || options.pqcHigh) {
+            applyPqcPreset();
+        } else if (options.pqcEncSubkey) {
+            applyKemSubkeyPreset();
+        }
+    }
+
+    private boolean v6Selected() {
+        return v6CheckBox != null && v6CheckBox.isSelected();
+    }
+
+    private String[] masterAlgos() {
+        List<String> list = new ArrayList<>(java.util.Arrays.asList(
+                filterCurve448(MASTER_ALGOS, curve448Enabled)));
+        if (v6Selected()) {
+            list.remove("RSA 2048"); // RFC 9580: v6 RSA keys must be >= 3072 bits
+            list.addAll(java.util.Arrays.asList(PQC_SIGN_ALGOS));
+        }
+        return list.toArray(new String[0]);
+    }
+
+    private String[] subAlgos() {
+        List<String> list = new ArrayList<>(java.util.Arrays.asList(
+                filterCurve448(SUBKEY_ALGOS, curve448Enabled)));
+        // ML-KEM-768+X25519 is also allowed on a v4 key (RFC 9980 sec. 4).
+        list.add(KEM_768);
+        if (v6Selected()) {
+            list.remove("RSA 2048"); // RFC 9580: v6 RSA keys must be >= 3072 bits
+            list.addAll(java.util.Arrays.asList(PQC_SIGN_ALGOS));
+            list.add(KEM_1024);
+        }
+        return list.toArray(new String[0]);
+    }
+
+    private void refreshAlgoCombos() {
+        if (v6Warning != null) v6Warning.setVisible(v6Selected());
+        Object masterSel = masterAlgoCombo.getSelectedItem();
+        masterAlgoCombo.setModel(new DefaultComboBoxModel<>(masterAlgos()));
+        if (masterSel != null) masterAlgoCombo.setSelectedItem(masterSel);
+        if (masterAlgoCombo.getSelectedIndex() < 0) masterAlgoCombo.setSelectedIndex(0);
+        for (SubKeyRow row : subKeyRows) row.resetAlgos();
+        updateMasterCheckboxes();
+        for (SubKeyRow row : subKeyRows) updateSubkeyCheckboxes(row);
+    }
+
+    private void applyPqcPreset() {
+        boolean high = options.pqcHigh;
+        String dsa = high ? "ML-DSA-87+Ed448" : "ML-DSA-65+Ed25519";
+        String kem = high ? KEM_1024 : KEM_768;
+        masterAlgoCombo.setSelectedItem(dsa);
+        subKeysPanel.removeAll();
+        subKeyRows.clear();
+        addSubKeyRow();
+        subKeyRows.get(0).setAlgo(dsa);
+        addSubKeyRow();
+        subKeyRows.get(1).setAlgo(kem);
+        subKeysPanel.revalidate();
+        subKeysPanel.repaint();
+    }
+
+    private void applyKemSubkeyPreset() {
+        subKeysPanel.removeAll();
+        subKeyRows.clear();
+        addSubKeyRow();
+        subKeyRows.get(0).setAlgo(KEM_768);
+        subKeysPanel.revalidate();
+        subKeysPanel.repaint();
     }
 
     private static String[] filterCurve448(String[] algos, boolean curve448Enabled) {
@@ -240,6 +341,7 @@ public class KeyTabPanel extends JPanel {
         config.setUserIds(userIds);
         config.setMasterKey(buildMasterSpec());
         config.getSubKeys().addAll(buildSubSpecs());
+        config.setKeyVersion(v6Selected() ? 6 : 4);
 
         KeyConfig.KeySpec master = config.getMasterKey();
         if (!master.isCanCertify() && !master.isCanSign() && !master.isCanEncrypt()) {
@@ -331,6 +433,20 @@ public class KeyTabPanel extends JPanel {
             spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.XDH);
         } else if (selection.equals("X448")) {
             spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.X448);
+        } else if (selection.equals("ML-DSA-65+Ed25519")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLDSA65_ED25519);
+        } else if (selection.equals("ML-DSA-87+Ed448")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLDSA87_ED448);
+        } else if (selection.equals("SLH-DSA-SHAKE-128s")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.SLHDSA_SHAKE_128S);
+        } else if (selection.equals("SLH-DSA-SHAKE-128f")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.SLHDSA_SHAKE_128F);
+        } else if (selection.equals("SLH-DSA-SHAKE-256s")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.SLHDSA_SHAKE_256S);
+        } else if (selection.equals(KEM_768)) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLKEM768_X25519);
+        } else if (selection.equals(KEM_1024)) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLKEM1024_X448);
         }
         return spec;
     }
@@ -362,6 +478,8 @@ public class KeyTabPanel extends JPanel {
     private void updateSubkeyCheckboxes(SubKeyRow row) {
         String sel = (String) row.algoCombo.getSelectedItem();
         if (sel == null) return;
+        boolean pqcSign = isPqcSigningName(sel);
+        boolean pqcKem = KEM_768.equals(sel) || KEM_1024.equals(sel);
         if (sel.startsWith("RSA") || sel.startsWith("EC")) {
             row.syncing = true;
             row.signCb.setEnabled(true);
@@ -378,6 +496,20 @@ public class KeyTabPanel extends JPanel {
             row.encryptCb.setSelected(false);
             row.authCb.setEnabled(true);
             row.authCb.setSelected(row.savedAuth);
+        } else if (pqcSign) {
+            row.signCb.setEnabled(true);
+            row.signCb.setSelected(true);
+            row.encryptCb.setEnabled(false);
+            row.encryptCb.setSelected(false);
+            row.authCb.setEnabled(false);
+            row.authCb.setSelected(false);
+        } else if (pqcKem) {
+            row.signCb.setEnabled(false);
+            row.signCb.setSelected(false);
+            row.encryptCb.setEnabled(true);
+            row.encryptCb.setSelected(true);
+            row.authCb.setEnabled(false);
+            row.authCb.setSelected(false);
         } else {
             row.signCb.setEnabled(false);
             row.signCb.setSelected(false);
@@ -386,6 +518,12 @@ public class KeyTabPanel extends JPanel {
             row.authCb.setEnabled(false);
             row.authCb.setSelected(false);
         }
+    }
+
+    private static boolean isPqcSigningName(String name) {
+        return name.equals("ML-DSA-65+Ed25519")
+                || name.equals("ML-DSA-87+Ed448")
+                || name.startsWith("SLH-DSA-SHAKE-");
     }
 
     private void onSavePublic() {
@@ -516,7 +654,7 @@ public class KeyTabPanel extends JPanel {
 
         SubKeyRow() {
             panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 2));
-            algoCombo = new JComboBox<>(filterCurve448(SUBKEY_ALGOS, curve448Enabled));
+            algoCombo = new JComboBox<>(subAlgos());
             expCombo = new JComboBox<>(expirationOptions());
             signCb = new JCheckBox("Sign", true);
             encryptCb = new JCheckBox("Encrypt", true);
@@ -559,6 +697,18 @@ public class KeyTabPanel extends JPanel {
             panel.add(upBtn);
             panel.add(removeBtn);
             updateSubkeyCheckboxes(this);
+        }
+
+        void setAlgo(String name) {
+            algoCombo.setSelectedItem(name);
+            updateSubkeyCheckboxes(this);
+        }
+
+        void resetAlgos() {
+            Object sel = algoCombo.getSelectedItem();
+            algoCombo.setModel(new DefaultComboBoxModel<>(subAlgos()));
+            if (sel != null) algoCombo.setSelectedItem(sel);
+            if (algoCombo.getSelectedIndex() < 0) algoCombo.setSelectedIndex(0);
         }
     }
 }

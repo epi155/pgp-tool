@@ -901,7 +901,7 @@ public class ReceivePanel extends JPanel {
             }
             if (!hasMatch) {
                 String keyIds = allMsgKeyIds.stream()
-                        .map(id -> String.format("0x%08X", id))
+                        .map(id -> String.format("0x%016X", id))
                         .reduce((a, b) -> a + ", " + b)
                         .orElse("");
                 JOptionPane.showMessageDialog(this,
@@ -924,7 +924,7 @@ public class ReceivePanel extends JPanel {
             try {
                 final char[][] result = new char[1][];
                 String uid = secretKeyUserIds.get(keyId);
-                String keyIdStr = String.format("0x%08X", keyId);
+                String keyIdStr = String.format("0x%016X", keyId);
                 SwingUtilities.invokeAndWait(() -> {
                     PasswordDialog dlg = new PasswordDialog(owner, uid, keyIdStr,
                             PasswordDialog.Mode.REQUEST);

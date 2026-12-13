@@ -3,6 +3,7 @@ package io.github.epi155.pgp;
 import io.github.epi155.pgp.cli.Cli;
 import io.github.epi155.pgp.cli.CliException;
 import io.github.epi155.pgp.log.AppLog;
+import io.github.epi155.pgp.model.KeyGenOptions;
 import io.github.epi155.pgp.ui.MainFrame;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
@@ -19,12 +20,21 @@ public class PGPTool {
 
         boolean privateExtensions = false;
         boolean curve448 = false;
+        KeyGenOptions keyGenOptions = new KeyGenOptions();
         List<String> filtered = new ArrayList<>();
         for (String arg : args) {
             if (arg.equals("-p") || arg.equals("--private")) {
                 privateExtensions = true;
             } else if (arg.equals("--curve448")) {
                 curve448 = true;
+            } else if (arg.equals("--v6")) {
+                keyGenOptions.v6 = true;
+            } else if (arg.equals("--pqc")) {
+                keyGenOptions.pqc = true;
+            } else if (arg.equals("--pqc-high")) {
+                keyGenOptions.pqcHigh = true;
+            } else if (arg.equals("--pqc-enc-subkey")) {
+                keyGenOptions.pqcEncSubkey = true;
             } else {
                 filtered.add(arg);
             }
@@ -34,7 +44,7 @@ public class PGPTool {
         if (rest.length > 0 && Cli.isCommand(rest[0])) {
             AppLog.setGuiDisabled(true);
             try {
-                System.exit(runCli(rest, privateExtensions, curve448));
+                System.exit(runCli(rest, privateExtensions, curve448, keyGenOptions));
             } finally {
                 AppLog.setGuiDisabled(false);
             }
@@ -77,15 +87,17 @@ public class PGPTool {
         boolean adv = advanced;
         boolean priv = privateExtensions;
         boolean cv448 = curve448;
+        KeyGenOptions kgo = keyGenOptions;
         SwingUtilities.invokeLater(() -> {
-            MainFrame frame = new MainFrame(keyTab, adv, priv, cv448);
+            MainFrame frame = new MainFrame(keyTab, adv, priv, cv448, kgo);
             frame.setVisible(true);
         });
     }
 
-    private static int runCli(String[] args, boolean privateExtensions, boolean curve448) {
+    private static int runCli(String[] args, boolean privateExtensions, boolean curve448,
+                              KeyGenOptions keyGenOptions) {
         try {
-            return Cli.run(args, privateExtensions, curve448);
+            return Cli.run(args, privateExtensions, curve448, keyGenOptions);
         } catch (CliException e) {
             AppLog.error("CLI failure: " + e.getMessage(), e);
             System.err.println("pgp-tool: " + e.getMessage());
@@ -114,6 +126,12 @@ public class PGPTool {
         System.out.println("                    SHA3 hashes)");
         System.out.println("  --curve448       Enable Ed448/X448 key generation (not yet supported by gpg);");
         System.out.println("                    read/verify of Ed448 material is always on");
+        System.out.println("  --v6             Generate version 6 keys (RFC 9580, experimental)");
+        System.out.println("  --pqc            Generate a v6 post-quantum key set (RFC 9980):");
+        System.out.println("                    ML-DSA-65+Ed25519 / ML-KEM-768+X25519");
+        System.out.println("  --pqc-high       Generate the larger v6 post-quantum set:");
+        System.out.println("                    ML-DSA-87+Ed448 / ML-KEM-1024+X448");
+        System.out.println("  --pqc-enc-subkey Add an ML-KEM-768+X25519 encryption subkey to a v4 key");
         System.out.println("  -h, --help       Show this help message and exit");
         System.out.println();
         System.out.println("Batch mode (no GUI):");

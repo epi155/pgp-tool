@@ -49,7 +49,7 @@ public class PGPKeyInfo {
     }
 
     public long getKeyId() { return keyId; }
-    public String getKeyIdHex() { return String.format("0x%08X", keyId); }
+    public String getKeyIdHex() { return String.format("0x%016X", keyId); }
     public String getFingerprint() { return fingerprint; }
     public String getAlgorithm() { return algorithm; }
     public String getCurve() { return curve; }
@@ -71,7 +71,8 @@ public class PGPKeyInfo {
     public String toString() {
         String ts = new SimpleDateFormat("yyyy-MM-dd").format(creationTime);
         StringBuilder sb = new StringBuilder();
-        sb.append(algorithm).append(" ").append(bitLength).append("b");
+        sb.append(algorithm);
+        if (bitLength > 0) sb.append(" ").append(bitLength).append("b");
         if (curve != null) sb.append(" (").append(curve).append(")");
         sb.append(" ").append(getKeyIdHex());
         sb.append(" [");

@@ -705,7 +705,7 @@ private void writeInnerLayer(OutputStream out, byte[] data, String fileName,
 
         if (lastError != null) throw lastError;
         String keyIds = allRecipientIds.stream()
-                .map(id -> String.format("0x%08X", id))
+                .map(id -> String.format("0x%016X", id))
                 .reduce((a, b) -> a + ", " + b)
                 .orElse("");
         throw new PGPException("No matching private key found.\n"
@@ -1033,12 +1033,23 @@ TarArchive tarArchive = null;
                 if (key.getKeyEncryptionAlgorithm() == SymmetricKeyAlgorithmTags.NULL) {
                     throw new PGPException("manual extraction not available in this API version");
                 }
-                if (isChecksumMismatch(e2)) {
+                if (isChecksumMismatch(e2) || isChecksumMismatch(e1)
+                        || isAeadKeyFailure(e2) || isAeadKeyFailure(e1)) {
                     throw new PassphraseRequiredException(key.getKeyID(), firstUserId(key), e2);
                 }
                 throw new PGPException("failed to extract private key", e2);
             }
         }
+    }
+
+    private static boolean isAeadKeyFailure(Throwable t) {
+        Throwable c = t;
+        while (c != null) {
+            String m = c.getMessage();
+            if (m != null && m.contains("AEAD protected private key")) return true;
+            c = c.getCause();
+        }
+        return false;
     }
 
     private static boolean isChecksumMismatch(Throwable t) {

@@ -178,13 +178,13 @@ public class DecryptResult {
             if (i > 0) sb.append('\n');
             switch (s.getStatus()) {
                 case SIGNED_VERIFIED:
-                    sb.append(String.format("\u2713 Valid signature from 0x%08X", s.getKeyId()));
+                    sb.append(String.format("\u2713 Valid signature from 0x%016X", s.getKeyId()));
                     break;
                 case SIGNED_KEY_NOT_FOUND:
-                    sb.append(String.format("\u26A0 Signed message but key 0x%08X not found", s.getKeyId()));
+                    sb.append(String.format("\u26A0 Signed message but key 0x%016X not found", s.getKeyId()));
                     break;
                 case SIGNED_INVALID:
-                    sb.append(String.format("\u26A0 Invalid signature (0x%08X)", s.getKeyId()));
+                    sb.append(String.format("\u26A0 Invalid signature (0x%016X)", s.getKeyId()));
                     break;
                 default:
                     break;
@@ -214,17 +214,17 @@ public class DecryptResult {
                 switch (s.getStatus()) {
                     case SIGNED_VERIFIED:
                         sb.append(String.format(
-                                "<span style=\"color:green;font-weight:bold\">\u2713 Valid signature from 0x%08X</span>",
+                                "<span style=\"color:green;font-weight:bold\">\u2713 Valid signature from 0x%016X</span>",
                                 s.getKeyId()));
                         break;
                     case SIGNED_KEY_NOT_FOUND:
                         sb.append(String.format(
-                                "<span style=\"color:#CC8800;font-weight:bold\">\u26A0 Signed message but key 0x%08X not found</span>",
+                                "<span style=\"color:#CC8800;font-weight:bold\">\u26A0 Signed message but key 0x%016X not found</span>",
                                 s.getKeyId()));
                         break;
                     case SIGNED_INVALID:
                         sb.append(String.format(
-                                "<span style=\"color:red;font-weight:bold\">\u26A0 Invalid signature (0x%08X)</span>",
+                                "<span style=\"color:red;font-weight:bold\">\u26A0 Invalid signature (0x%016X)</span>",
                                 s.getKeyId()));
                         break;
                     default:
@@ -332,7 +332,7 @@ public class DecryptResult {
                         if (layer.getAllRecipientKeyIds() != null && !layer.getAllRecipientKeyIds().isEmpty()) {
                             sb.append(" (keys:");
                             for (long id : layer.getAllRecipientKeyIds()) {
-                                sb.append(" 0x").append(String.format("%08X", id));
+                                sb.append(" 0x").append(String.format("%016X", id));
                             }
                             sb.append(')');
                         }
@@ -343,7 +343,7 @@ public class DecryptResult {
                 if (allRecipientKeyIds != null && !allRecipientKeyIds.isEmpty()) {
                     sb.append("Recipient Key IDs:");
                     for (long id : allRecipientKeyIds) {
-                        sb.append(" 0x").append(String.format("%08X", id));
+                        sb.append(" 0x").append(String.format("%016X", id));
                         if (recipientKeyId != null && id == recipientKeyId)
                             sb.append('*');
                     }
@@ -372,7 +372,7 @@ public class DecryptResult {
             if (modificationTime != null)
                 sb.append("Timestamp: ").append(sdf.format(modificationTime)).append('\n');
             if (signerKeyId != null)
-                sb.append("Signer Key ID: 0x").append(String.format("%08X", signerKeyId)).append('\n');
+                sb.append("Signer Key ID: 0x").append(String.format("%016X", signerKeyId)).append('\n');
             if (signerPublicKeyAlgorithm != null && signerPublicKeyAlgorithm != 0) {
                 sb.append("Signer Key: ").append(pubKeyAlgName(signerPublicKeyAlgorithm));
                 if (signerCurve != null) {
@@ -418,9 +418,9 @@ public class DecryptResult {
                             for (long id : layer.getAllRecipientKeyIds()) {
                                 sb.append(' ');
                                 if (layer.getRecipientKeyId() != null && id == layer.getRecipientKeyId()) {
-                                    sb.append("<b>0x").append(String.format("%08X", id)).append("</b>");
+                                    sb.append("<b>0x").append(String.format("%016X", id)).append("</b>");
                                 } else {
-                                    sb.append("0x").append(String.format("%08X", id));
+                                    sb.append("0x").append(String.format("%016X", id));
                                 }
                             }
                             sb.append(')');
@@ -434,9 +434,9 @@ public class DecryptResult {
                     for (long id : allRecipientKeyIds) {
                         sb.append(' ');
                         if (recipientKeyId != null && id == recipientKeyId) {
-                            sb.append("<b>0x").append(String.format("%08X", id)).append("</b>");
+                            sb.append("<b>0x").append(String.format("%016X", id)).append("</b>");
                         } else {
-                            sb.append("0x").append(String.format("%08X", id));
+                            sb.append("0x").append(String.format("%016X", id));
                         }
                     }
                     sb.append("<br>");
@@ -587,6 +587,20 @@ public class DecryptResult {
                     return "X25519";
                 case PublicKeyAlgorithmTags.X448:
                     return "X448";
+                case PublicKeyAlgorithmTags.MLDSA65_Ed25519:
+                    return "ML-DSA-65+Ed25519";
+                case PublicKeyAlgorithmTags.MLDSA87_Ed448:
+                    return "ML-DSA-87+Ed448";
+                case PublicKeyAlgorithmTags.SLHDSA_SHAKE_128s:
+                    return "SLH-DSA-SHAKE-128s";
+                case PublicKeyAlgorithmTags.SLHDSA_SHAKE_128f:
+                    return "SLH-DSA-SHAKE-128f";
+                case PublicKeyAlgorithmTags.SLHDSA_SHAKE_256s:
+                    return "SLH-DSA-SHAKE-256s";
+                case PublicKeyAlgorithmTags.MLKEM768_X25519:
+                    return "ML-KEM-768+X25519";
+                case PublicKeyAlgorithmTags.MLKEM1024_X448:
+                    return "ML-KEM-1024+X448";
                 default:
                     return "Algo#" + algo;
             }

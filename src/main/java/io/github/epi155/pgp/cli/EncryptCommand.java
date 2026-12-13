@@ -394,7 +394,7 @@ public final class EncryptCommand {
                 + "                            PASS:ALGO\n"
                 + "                            With no #id every encryption-capable key in the\n"
                 + "                            keyring is used; #id selects exactly one (short\n"
-                + "                            0xABCDEF12, full 16-hex, or 32-hex fingerprint).\n"
+                + "                            0xABCDEF12, full 16-hex, or 40/64-hex fingerprint).\n"
                 + "                            ALGO: AES-128/192/256, CAST5, Blowfish,\n"
                 + "                            Triple-DES, Twofish, Camellia-128/192/256\n"
                 + (privateExtensions

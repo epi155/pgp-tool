@@ -199,13 +199,30 @@ public final class KeySelector {
                 break;
             }
             case 32: {
+                // 32 hex digits: suffix of a v4 (40 hex) or v6 (64 hex) fingerprint.
+                for (PGPKeyInfo i : all) {
+                    String fp = i.getFingerprint();
+                    if (fp.length() >= 32 && fp.regionMatches(true, fp.length() - 32, norm, 0, 32)) out.add(i);
+                }
+                break;
+            }
+            case 40: {
+                // Version 4 fingerprint (160 bit).
+                for (PGPKeyInfo i : all) {
+                    if (i.getFingerprint().equalsIgnoreCase(norm)) out.add(i);
+                }
+                break;
+            }
+            case 64: {
+                // Version 6 keys carry a 256-bit (64 hex digit) fingerprint.
                 for (PGPKeyInfo i : all) {
                     if (i.getFingerprint().equalsIgnoreCase(norm)) out.add(i);
                 }
                 break;
             }
             default:
-                throw new CliException("Invalid key ID format: '" + id + "' (use 8, 16 or 32 hex digits)", true);
+                throw new CliException("Invalid key ID format: '" + id
+                        + "' (use 8, 16, 32, 40 or 64 hex digits)", true);
         }
         return out;
     }

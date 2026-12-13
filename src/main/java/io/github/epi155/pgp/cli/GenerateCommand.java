@@ -2,6 +2,7 @@ package io.github.epi155.pgp.cli;
 
 import io.github.epi155.pgp.model.GeneratedKey;
 import io.github.epi155.pgp.model.KeyConfig;
+import io.github.epi155.pgp.model.KeyGenOptions;
 import io.github.epi155.pgp.model.PGPKeyInfo;
 import io.github.epi155.pgp.service.KeyGeneratorService;
 import io.github.epi155.pgp.service.KeyringLoader;
@@ -20,13 +21,13 @@ public final class GenerateCommand {
 
     private GenerateCommand() {}
 
-    public static int run(Args args, boolean curve448Enabled) throws Exception {
+    public static int run(Args args, boolean curve448Enabled, KeyGenOptions options) throws Exception {
         if (args.flag("--help") || args.flag("-h")) {
             System.out.println(usage());
             return 0;
         }
         boolean quiet = false;
-        String masterSpec = "RSA-3072";
+        String masterSpec = null;
         boolean masterEncrypt = false;
         long expiration = 0;
         String passphrase = null;
@@ -59,8 +60,30 @@ public final class GenerateCommand {
         if (outputDir == null) {
             throw new CliException("--output <dir> is required", true);
         }
+        if (options.pqc && options.pqcHigh) {
+            throw new CliException("--pqc and --pqc-high are mutually exclusive", true);
+        }
+        if (options.pqcEncSubkey && options.requiresV6()) {
+            throw new CliException("--pqc-enc-subkey adds a subkey to a v4 key; "
+                    + "use --pqc or --pqc-high for a v6 post-quantum key", true);
+        }
+        boolean p6 = options.requiresV6();
+        boolean preset = options.pqc || options.pqcHigh;
+        if (preset) {
+            boolean large = options.pqcHigh;
+            if (masterSpec == null) {
+                masterSpec = large ? "ML-DSA-87+Ed448" : "ML-DSA-65+Ed25519";
+            }
+            if (subSpecs.isEmpty()) {
+                subSpecs.add(large ? "ML-DSA-87+Ed448:sign" : "ML-DSA-65+Ed25519:sign");
+                subSpecs.add(large ? "ML-KEM-1024+X448:encrypt" : "ML-KEM-768+X25519:encrypt");
+            }
+        } else if (options.pqcEncSubkey) {
+            subSpecs.add("ML-KEM-768+X25519:encrypt");
+        }
+        if (masterSpec == null) masterSpec = "RSA-3072";
 
-        KeyConfig.KeySpec master = parseSpec(masterSpec, true, curve448Enabled);
+        KeyConfig.KeySpec master = parseSpec(masterSpec, true, p6, curve448Enabled);
         if (masterEncrypt) {
             if (master.getAlgorithm() != KeyConfig.KeySpec.Algorithm.RSA) {
                 throw new CliException("--master-encrypt is only valid for an RSA master key", true);
@@ -72,8 +95,9 @@ public final class GenerateCommand {
         KeyConfig config = new KeyConfig();
         config.setUserIds(userIds);
         config.setMasterKey(master);
+        config.setKeyVersion(p6 ? 6 : 4);
         for (String s : subSpecs) {
-            config.getSubKeys().add(parseSpec(s, false, curve448Enabled));
+            config.getSubKeys().add(parseSpec(s, false, p6, curve448Enabled));
         }
 
         try {
@@ -129,7 +153,8 @@ public final class GenerateCommand {
         }
     }
 
-    private static KeyConfig.KeySpec parseSpec(String token, boolean isMaster, boolean curve448Enabled) throws CliException {
+    private static KeyConfig.KeySpec parseSpec(String token, boolean isMaster, boolean v6,
+                                               boolean curve448Enabled) throws CliException {
         String[] parts = token.split(":", -1);
         if (parts.length > 3) {
             throw new CliException("Invalid key spec '" + token + "' (expected ALGO[:FLAGS[:EXP]])", true);
@@ -149,6 +174,10 @@ public final class GenerateCommand {
             }
             if (size != 2048 && size != 3072 && size != 4096) {
                 throw new CliException("RSA size must be 2048, 3072 or 4096", true);
+            }
+            if (v6 && size < 3072) {
+                throw new CliException("RFC 9580 requires RSA keys of at least 3072 bits"
+                        + " on a version 6 key", true);
             }
             spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.RSA);
             spec.setRsaSize(size);
@@ -176,8 +205,32 @@ public final class GenerateCommand {
                 throw new CliException("X448 keys are not supported by gpg yet; requires --curve448", true);
             }
             spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.X448);
+        } else if (algo.equals("ML-DSA-65+ED25519")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLDSA65_ED25519);
+        } else if (algo.equals("ML-DSA-87+ED448")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLDSA87_ED448);
+        } else if (algo.equals("SLH-DSA-SHAKE-128S")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.SLHDSA_SHAKE_128S);
+        } else if (algo.equals("SLH-DSA-SHAKE-128F")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.SLHDSA_SHAKE_128F);
+        } else if (algo.equals("SLH-DSA-SHAKE-256S")) {
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.SLHDSA_SHAKE_256S);
+        } else if (algo.equals("ML-KEM-768+X25519")) {
+            if (isMaster) throw new CliException("ML-KEM-768+X25519 cannot be used as a master key", true);
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLKEM768_X25519);
+        } else if (algo.equals("ML-KEM-1024+X448")) {
+            if (isMaster) throw new CliException("ML-KEM-1024+X448 cannot be used as a master key", true);
+            if (!v6) {
+                throw new CliException("ML-KEM-1024+X448 requires a version 6 key; add --v6", true);
+            }
+            spec.setAlgorithm(KeyConfig.KeySpec.Algorithm.MLKEM1024_X448);
         } else {
             throw new CliException("Unknown algorithm '" + algoToken + "'", true);
+        }
+
+        if (spec.isPqcSigning() && !v6) {
+            throw new CliException("Algorithm '" + algoToken
+                    + "' requires a version 6 key (RFC 9980); add --v6", true);
         }
 
         boolean flagsGiven = !flagsToken.isEmpty();
@@ -201,10 +254,22 @@ public final class GenerateCommand {
                     || spec.getAlgorithm() == KeyConfig.KeySpec.Algorithm.X448;
             boolean ed = spec.getAlgorithm() == KeyConfig.KeySpec.Algorithm.EDDSA
                     || spec.getAlgorithm() == KeyConfig.KeySpec.Algorithm.ED448;
-            canCertify = isMaster;
-            canSign = isMaster || !xdh;
-            canEncrypt = !isMaster && !ed;
-            canAuthenticate = false;
+            if (spec.isPqcKem()) {
+                canCertify = false;
+                canSign = false;
+                canEncrypt = true;
+                canAuthenticate = false;
+            } else if (spec.isPqcSigning()) {
+                canCertify = isMaster;
+                canSign = true;
+                canEncrypt = false;
+                canAuthenticate = false;
+            } else {
+                canCertify = isMaster;
+                canSign = isMaster || !xdh;
+                canEncrypt = !isMaster && !ed;
+                canAuthenticate = false;
+            }
         }
 
         if (isMaster && spec.getAlgorithm() != KeyConfig.KeySpec.Algorithm.RSA) {
@@ -227,6 +292,21 @@ public final class GenerateCommand {
                 throw new CliException("X25519/X448 keys cannot authenticate", true);
             }
             canAuthenticate = false;
+        }
+        if (spec.isPqcSigning()) {
+            if (canEncrypt) {
+                throw new CliException("Post-quantum signing keys cannot encrypt", true);
+            }
+            canEncrypt = false;
+        }
+        if (spec.isPqcKem()) {
+            if (canSign || canCertify || canAuthenticate) {
+                throw new CliException("ML-KEM keys can only encrypt", true);
+            }
+            canSign = false;
+            canCertify = false;
+            canAuthenticate = false;
+            canEncrypt = true;
         }
         if (!isMaster && spec.getAlgorithm() == KeyConfig.KeySpec.Algorithm.ECDH) {
             if ((canSign || canAuthenticate) && !canEncrypt) {
@@ -274,8 +354,23 @@ public final class GenerateCommand {
                  + "                             Ed448 | X25519 | X448\n"
                  + "                             (Ed448/X448 need --curve448; not yet\n"
                  + "                             supported by gpg)\n"
+                 + "                             Post-quantum (RFC 9980, need --v6/--pqc):\n"
+                 + "                             ML-DSA-65+Ed25519 | ML-DSA-87+Ed448 |\n"
+                 + "                             SLH-DSA-SHAKE-128s|128f|256s |\n"
+                 + "                             ML-KEM-768+X25519 | ML-KEM-1024+X448\n"
+                 + "                             SLH-DSA signatures are large (7.9-29.8 kB)\n"
+                 + "                             and slow; never used by the presets\n"
                  + "                             optional [:sign,encrypt,certify,authenticate]\n"
                  + "                             optional [:EXP_SECONDS]\n"
+                + "\n"
+                + "Version / post-quantum flags (place before -g):\n"
+                + "  --v6                     Generate a version 6 key (RFC 9580)\n"
+                + "  --pqc                    v6 key with ML-DSA-65+Ed25519 master/sign\n"
+                + "                           and ML-KEM-768+X25519 encryption subkey\n"
+                + "  --pqc-high               v6 key with ML-DSA-87+Ed448 and\n"
+                + "                           ML-KEM-1024+X448\n"
+                + "  --pqc-enc-subkey         Add ML-KEM-768+X25519 to a v4 key\n"
+                + "\n"
                  + "  --expiration SECONDS     Master key expiration (default never)\n"
                  + "  --passphrase PASS        Protect the secret key with PASS\n"
                 + "  --passphrase-file FILE   Read the passphrase from FILE (or - for stdin)\n"

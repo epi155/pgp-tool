@@ -59,12 +59,25 @@ parsing in `PGPTool`/`Cli`/`MainFrame`. Reading/decrypting/verifying foreign Ed4
 
 Each command supports `-h` / `--help`. Key selection is **explicit**: `--layer KEY:file[#id]:ALGO` /
 `--sign-key file[#id][:pass][:HASH]` / `--secret-key file[#id][:pass]` resolve to exactly the
-requested keys via `cli/KeySelector` (short 0x-8-hex, full 16-hex, or 32-hex fingerprint; errors
+requested keys via `cli/KeySelector` (short 0x-8-hex, full 16-hex, 32-hex fingerprint suffix, or the
+full 40-hex v4 / 64-hex v6 fingerprint; errors
 if missing/ambiguous/not encrypt-or-sign capable/revoked/expired). With no `#id`, **every**
 capable key in the keyring is used (never BC's "last subkey"). `--list` is the way to discover IDs.
 For `--secret-key` the key is selected automatically from the message's recipient IDs; `#id` there
 only associates a per-key passphrase when several keys in one file use different ones.
 `--verify-key` takes a plain keyring path (the signer is resolved from the signature, never a `#id`).
+
+**v6 / post-quantum generation is opt-in** via separate top-level flags (`--v6`, `--pqc`,
+`--pqc-high`, `--pqc-enc-subkey`), parsed in `PGPTool` exactly like `--curve448` and carried in
+`model/KeyGenOptions`. Default key generation stays v4 for gpg interoperability. `--pqc` implies
+`--v6` and selects the RFC 9980 MUST set (ML-DSA-65+Ed25519 master + signing subkey,
+ML-KEM-768+X25519 encryption subkey); `--pqc-high` selects ML-DSA-87+Ed448 / ML-KEM-1024+X448;
+`--pqc-enc-subkey` keeps a v4 key and only adds an ML-KEM-768+X25519 subkey. Explicit
+`--master`/`--subkey` tokens (`ML-DSA-65+Ed25519`, `ML-DSA-87+Ed448`, `SLH-DSA-SHAKE-128s/128f/256s`,
+`ML-KEM-768+X25519`, `ML-KEM-1024+X448`) can also be used; `GenerateCommand.parseSpec` enforces the
+capability matrix (PQC signing keys cannot encrypt, KEM keys cannot sign, ML-KEM-1024 and signing
+PQC need v6, v6 RSA ≥ 3072 bits). SLH-DSA is exposed but never in a preset (7.9–29.8 kB signatures,
+slow). Reading/decrypting/verifying foreign v6/PQC material is always enabled.
 
 Layer order is inner→outer on `--encrypt`; `--password` values for decrypt are consumed
 outermost-PASS-layer-first (engine does `pbePasswords.remove(0)` while unwrapping). Passwords are
@@ -73,14 +86,14 @@ Default compression is ZLIB (same as the GUI and gpg).
 
 ## Key architecture facts
 
-- **Java 11**, Swing GUI, **Bouncy Castle 1.86** (`bcprov-jdk18on`, `bcpg-jdk18on`), **commons-compress 1.28.0**
+- **Java 11**, Swing GUI, **Bouncy Castle 1.87** (`bcprov-jdk18on`, `bcpg-jdk18on`), **commons-compress 1.28.0**
   (`commons-codec`/`commons-io`/`commons-lang3` arrive transitively — no direct declaration; `zstd-jni` is
   optional in compress so it never leaks into the fat jar)
 - Packages: `model/` (data classes), `service/` (PGP logic), `ui/` (Swing), `cli/` (headless batch commands)
 - Entry: `io.github.epi155.pgp.PGPTool`
 - `PGPEngine` is the core — all encrypt/decrypt/sign/verify logic, ~770 lines, stateful (passphrase cache, providers)
 - `KeyGeneratorService.generate()` is static, uses `PGPKeyRingGenerator`. **Multiple user IDs**: `KeyConfig.userIds` is a list; the first UID goes to `PGPKeyRingGenerator`, extra UIDs get positive self-certifications via
-`PGPSignatureGenerator` + `PGPPublicKeyRing.insertPublicKey` (replaces the master by keyID — do NOT `removePublicKey` the master first, the intermediate ring is invalid), then `PGPSecretKeyRing.replacePublicKeys` syncs the secret ring. CLI: `--user-id` repeatable; GUI: only in advanced mode (`KeyTabPanel(advanced, curve448)` adds "Add User ID"/"X Remove" rows plus an up-arrow icon button on each row that swaps the row's text with the one above — the first row swaps with the primary, non-removable User ID field). Subkey rows (`SubKeyRow`) also get an up-arrow button that swaps the whole row with the one above it (`moveSubKeyUp`, no-op at index 0); the topmost subkey's button is disabled (`refreshSubkeyUpButtons`), the master key is never swappable.
+`PGPSignatureGenerator` + `PGPPublicKeyRing.insertPublicKey` (replaces the master by keyID — do NOT `removePublicKey` the master first, the intermediate ring is invalid), then `PGPSecretKeyRing.replacePublicKeys` syncs the secret ring. **v6 keys** additionally get a Direct Key signature (`PGPSignature.DIRECT_KEY`) carrying key-level flags/preferences, and are generated with `KeyGeneratorService.createKeyPair` → `JcaPGPKeyPair(VERSION_6, ...)` or `BcPGPKeyPairGeneratorProvider` for PQC. CLI: `--user-id` repeatable; GUI: only in advanced mode (`KeyTabPanel(advanced, curve448, keyGenOptions)` adds "Add User ID"/"X Remove" rows plus an up-arrow icon button on each row that swaps the row's text with the one above — the first row swaps with the primary, non-removable User ID field). Subkey rows (`SubKeyRow`) also get an up-arrow button that swaps the whole row with the one above it (`moveSubKeyUp`, no-op at index 0); the topmost subkey's button is disabled (`refreshSubkeyUpButtons`), the master key is never swappable. In advanced mode a `v6` checkbox rebuilds the algorithm combos (`masterAlgos()`/`subAlgos()`) to add the PQC entries; `ML-KEM-768+X25519` is always offered as a subkey because it is valid on v4 too.
 - `KeyringLoader.loadPublicKeys()` / `loadSecretKeys()` return `KeyBundle`; handle armored + binary keyrings
 - `KeyringLoader` also resolves each key's EC curve name (`PGPKeyInfo.curve`, `KeyringLoader.curveName()`) from the key packet: `X25519/X448/Ed448/Ed25519` packet classes plus `ECPublicBCPGKey.getCurveOID()` mapped through `ECNamedCurveTable.getName()` with aliases (`curve25519`→`X25519`, `1.3.6.1.4.1.11591.15.1`→`Ed25519`, `prime256v1/384v1/521v1`→`secp256r1/384r1/521r1`); shown as `ECDH 256b (secp256r1)` in `--list` and the GUI tree, and in decrypt metadata (`DecryptResult.EncryptionLayer.curve`, `SignerInfo.curve` → `ECDH (X25519)/AES-256`, `ECDSA (brainpoolP384r1)`) for both CLI and GUI
 - `cli/KeySelector` flattens `KeyBundle` (masters + nested subkeys), resolves `#id` filters, checks
@@ -89,22 +102,43 @@ Default compression is ZLIB (same as the GUI and gpg).
   exactly like the GUI panels do (first layer = `encrypt`/`encryptPassword` with sign+compress,
   outer layers = `encryptRaw`/`encryptRawPassword`, armor only on the outermost layer)
 
-## BC 1.86 quirks
+## BC 1.87 quirks
 
 - **`PGPDataEncryptorBuilder.build(byte[], byte[])`** (new abstract method in BC 1.85, for v2 SEIPD/v6 AEAD
   key derivation per RFC 9580 §5.13.2): `CustomPGPDataEncryptorBuilder` implements it with
   `UnsupportedOperationException` — custom tags only emit LibrePGP tag-20-v1 packets, never v2 SEIPD.
   NOTE: always verify with `mvn clean` — incremental builds reuse stale classes and mask missing overrides.
-
+- **`PGPObjectFactory.nextObject()` now wraps** `IllegalArgumentException` / `IllegalStateException` /
+  `UnsupportedPacketVersionException` in `IOException` (1.87). Malformed packets surface as normal
+  decrypt failures instead of unchecked exceptions.
+- **`BCPGOutputStream`** enforces a first partial body length of ≥ 512 bytes; **`PGPLiteralData.getFileName()`**
+  returns U+FFFD for invalid UTF-8.
+- **v6 secret-key protection**: RFC 9580 requires AEAD (`USAGE_AEAD`), not S2K usage 255/254.
+  `PGPSecretKeyRing.copyWithNewPassword` takes a single encryptor, but the AEAD AAD binds each
+  public key packet, so `KeyGeneratorService.reEncrypt` builds one
+  `JcaAEADSecretKeyEncryptorBuilder(OCB, AES-256, Argon2 memory-constrained)` per key and
+  re-assembles the ring; v4 keeps the classic `JcePBESecretKeyEncryptorBuilder` path.
+- **v6 signatures**: `PGPSignatureGenerator` forces v6 signatures for v6 keys and adds the hashed
+  Issuer Fingerprint automatically; OPS v6 packets derive the key ID from the 32-byte fingerprint.
+- **V6 wire differences**: v6 keys use native Ed25519 (27) / X25519 (25) algorithm tags instead of
+  legacy EdDSA (22) / ECDH (18); a v6 certificate carries a Direct Key signature; v6 RSA must be
+  ≥ 3072 bits; v6 keys advertise `Features.FEATURE_SEIPD_V2` and preferred AEAD ciphersuites.
+- **RFC 9980 PQC**: ML-DSA/ML-KEM/SLH-DSA keys are generated with
+  `BcPGPKeyPairGeneratorProvider.get(version, date)` (BC 1.87) — no JCA conversion. Composite
+  signatures (ML-DSA+EdDSA) and KEM (ML-KEM+X25519/X448) encryption flow through the standard
+  `JcaPGPContentSignerBuilder` / `JcePublicKeyKeyEncryptionMethodGenerator`; do not hand-roll wire
+  formats. PQC signatures require ≥ 256-bit digests. ML-KEM-768+X25519 (alg 35) is also valid as a
+  **v4** encryption subkey (RFC 9980 Appendix A.2); the rest require v6.
 - **SHAKE256 (hash tag 27) not supported** anywhere in BC's OpenPGP layer (`HashAlgorithmTags`, `PGPUtil.getDigestName()`, `BcImplProvider.createDigest()`). Ed448 keys use custom `Ed448PGPContentSignerBuilder` / `Ed448PGPContentVerifierBuilderProvider` that wrap JCA `Signature.getInstance("Ed448")` + BC lightweight `SHAKEDigest(256)`.
 - **Null password keys**: must use anonymous `PBESecretKeyEncryptor` subclass with `SymmetricKeyAlgorithmTags.NULL` and passthrough `encryptKeyData()`. `JcePBESecretKeyEncryptorBuilder.build(new char[0])` does NOT produce a NULL-protected key.
 - **Key extraction fallback**: `extractPrivateKey()` tries JCE first, falls back to `BcPBESecretKeyDecryptorBuilder`.
-- **XDH → ECDH**: `KeyGeneratorService.algoTag()` maps XDH to tag 18 (ECDH) for GPG v4 compatibility, not tag 25 (X25519).
+- **XDH → ECDH**: `KeyGeneratorService.algoTag(spec, keyVersion)` maps XDH/EdDSA to legacy tags 18/22 for v4
+  (gpg compatibility) and to native tags 25/27 for v6.
 
 ## Custom AEAD tags (100-102 Serpent-OCB, 103 ChaCha20-Poly1305, 104 ASCON)
 
 All five custom symmetric tags are AEAD streams (no MDC; `getIntegrityCalculator()` returns `null`), emitted as
-LibrePGP-style **AEAD Encrypted Data packets (tag 20, version 1)** that BC 1.86 parses back. Shared framing lives in
+LibrePGP-style **AEAD Encrypted Data packets (tag 20, version 1)** that BC parses back. Shared framing lives in
 `CustomAeadEncryptor`, which dispatches on the tag to an internal `AeadEngine` (interface:
 `init(forEnc, nonce)`, `updateAad(bytes)`, `finish(in, off, len)`):
 

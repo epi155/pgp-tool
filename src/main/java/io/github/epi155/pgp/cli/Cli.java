@@ -1,5 +1,7 @@
 package io.github.epi155.pgp.cli;
 
+import io.github.epi155.pgp.model.KeyGenOptions;
+
 import java.util.Arrays;
 
 public final class Cli {
@@ -22,7 +24,8 @@ public final class Cli {
         }
     }
 
-    public static int run(String[] args, boolean privateExtensions, boolean curve448) throws Exception {
+    public static int run(String[] args, boolean privateExtensions, boolean curve448,
+                          KeyGenOptions keyGenOptions) throws Exception {
         String cmd = args[0];
         Args a = new Args(Arrays.copyOfRange(args, 1, args.length));
         switch (cmd) {
@@ -31,7 +34,7 @@ public final class Cli {
                 return ListCommand.run(a);
             case "--generate":
             case "-g":
-                return GenerateCommand.run(a, curve448);
+                return GenerateCommand.run(a, curve448, keyGenOptions);
             case "--encrypt":
             case "-e":
                 return EncryptCommand.run(a, privateExtensions);
@@ -57,7 +60,14 @@ public final class Cli {
                 + "                     SHA3 hashes).\n"
                 + "  --curve448         Enable Ed448/X448 key generation (not yet\n"
                 + "                     supported by gpg).\n"
-                + "                     Place it before the command, e.g. pgp-tool -p -e ...\n"
+                + "  --v6               Generate version 6 keys (RFC 9580, experimental).\n"
+                + "  --pqc              Generate a v6 post-quantum key set (RFC 9980):\n"
+                + "                     ML-DSA-65+Ed25519 / ML-KEM-768+X25519.\n"
+                + "  --pqc-high         Generate the larger v6 post-quantum set:\n"
+                + "                     ML-DSA-87+Ed448 / ML-KEM-1024+X448.\n"
+                + "  --pqc-enc-subkey   Add an ML-KEM-768+X25519 encryption subkey to\n"
+                + "                     a v4 key.\n"
+                + "                     Place these before the command, e.g. pgp-tool -p -e ...\n"
                 + "\n"
                 + "Run a command with -h or --help for its options, e.g. pgp-tool -e --help.\n"
                 + "Exit codes: 0 success, 1 runtime failure, 2 usage error.\n";

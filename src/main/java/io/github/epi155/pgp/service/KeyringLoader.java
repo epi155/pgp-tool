@@ -143,6 +143,7 @@ public class KeyringLoader {
         String algorithm = algorithmName(key.getAlgorithm());
         int bitLen = key.getBitStrength();
         if (bitLen == 0) bitLen = bitLenFor(key.getAlgorithm());
+        if (isPqcAlgorithm(key.getAlgorithm())) bitLen = 0;
         Date creation = key.getCreationTime();
         boolean canSign = hasSignCapability(key);
         boolean canEncrypt = hasEncryptCapability(key);
@@ -164,6 +165,7 @@ public class KeyringLoader {
         String algorithm = algorithmName(pubKey.getAlgorithm());
         int bitLen = pubKey.getBitStrength();
         if (bitLen == 0) bitLen = bitLenFor(pubKey.getAlgorithm());
+        if (isPqcAlgorithm(pubKey.getAlgorithm())) bitLen = 0;
         Date creation = pubKey.getCreationTime();
         boolean canSign = hasSignCapability(pubKey);
         boolean canEncrypt = hasEncryptCapability(pubKey);
@@ -243,6 +245,20 @@ public class KeyringLoader {
                 return "X25519";
             case PublicKeyAlgorithmTags.X448:
                 return "X448";
+            case PublicKeyAlgorithmTags.MLDSA65_Ed25519:
+                return "ML-DSA-65+Ed25519";
+            case PublicKeyAlgorithmTags.MLDSA87_Ed448:
+                return "ML-DSA-87+Ed448";
+            case PublicKeyAlgorithmTags.SLHDSA_SHAKE_128s:
+                return "SLH-DSA-SHAKE-128s";
+            case PublicKeyAlgorithmTags.SLHDSA_SHAKE_128f:
+                return "SLH-DSA-SHAKE-128f";
+            case PublicKeyAlgorithmTags.SLHDSA_SHAKE_256s:
+                return "SLH-DSA-SHAKE-256s";
+            case PublicKeyAlgorithmTags.MLKEM768_X25519:
+                return "ML-KEM-768+X25519";
+            case PublicKeyAlgorithmTags.MLKEM1024_X448:
+                return "ML-KEM-1024+X448";
             default:
                 return "Algo#" + algo;
         }
@@ -252,7 +268,8 @@ public class KeyringLoader {
         int algo = key.getAlgorithm();
         if (algo == PublicKeyAlgorithmTags.ECDH ||
             algo == PublicKeyAlgorithmTags.X25519 ||
-            algo == PublicKeyAlgorithmTags.X448) return false;
+            algo == PublicKeyAlgorithmTags.X448 ||
+            isKemAlgorithm(algo)) return false;
         int flags = extractKeyFlags(key);
         if (flags != 0) {
             return (flags & KeyFlags.SIGN_DATA) != 0;
@@ -266,7 +283,8 @@ public class KeyringLoader {
             algo == PublicKeyAlgorithmTags.DSA ||
             algo == PublicKeyAlgorithmTags.EDDSA ||
             algo == PublicKeyAlgorithmTags.Ed25519 ||
-            algo == PublicKeyAlgorithmTags.Ed448) return false;
+            algo == PublicKeyAlgorithmTags.Ed448 ||
+            isPqcSigningAlgorithm(algo)) return false;
         int flags = extractKeyFlags(key);
         if (flags != 0) {
             return (flags & (KeyFlags.ENCRYPT_COMMS | KeyFlags.ENCRYPT_STORAGE)) != 0;
@@ -294,7 +312,25 @@ public class KeyringLoader {
                 algo == PublicKeyAlgorithmTags.ECDSA ||
                 algo == PublicKeyAlgorithmTags.EDDSA ||
                 algo == PublicKeyAlgorithmTags.Ed25519 ||
-                algo == PublicKeyAlgorithmTags.Ed448;
+                algo == PublicKeyAlgorithmTags.Ed448 ||
+                isPqcSigningAlgorithm(algo);
+    }
+
+    private static boolean isPqcSigningAlgorithm(int algo) {
+        return algo == PublicKeyAlgorithmTags.MLDSA65_Ed25519 ||
+                algo == PublicKeyAlgorithmTags.MLDSA87_Ed448 ||
+                algo == PublicKeyAlgorithmTags.SLHDSA_SHAKE_128s ||
+                algo == PublicKeyAlgorithmTags.SLHDSA_SHAKE_128f ||
+                algo == PublicKeyAlgorithmTags.SLHDSA_SHAKE_256s;
+    }
+
+    private static boolean isKemAlgorithm(int algo) {
+        return algo == PublicKeyAlgorithmTags.MLKEM768_X25519 ||
+                algo == PublicKeyAlgorithmTags.MLKEM1024_X448;
+    }
+
+    private static boolean isPqcAlgorithm(int algo) {
+        return isPqcSigningAlgorithm(algo) || isKemAlgorithm(algo);
     }
 
     private static int extractKeyFlags(PGPPublicKey key) {

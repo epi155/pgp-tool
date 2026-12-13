@@ -14,7 +14,7 @@ public class PassphraseRequiredException extends PGPException {
 
     private static String buildMessage(long keyId, String userId) {
         StringBuilder sb = new StringBuilder("password required for secret key ")
-                .append(String.format("0x%08X", keyId));
+                .append(String.format("0x%016X", keyId));
         if (userId != null) {
             sb.append(" (user-id: ").append(userId).append(")");
         }

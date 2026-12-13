@@ -1,7 +1,7 @@
 # PGP Tool
 
 A cross-platform **OpenPGP** utility with both a Swing GUI and a headless batch interface.
-It is built on [Bouncy Castle](https://www.bouncycastle.org/) 1.86 and is designed to
+It is built on [Bouncy Castle](https://www.bouncycastle.org/) 1.87 and is designed to
 interoperate with **GnuPG** and other OpenPGP implementations.
 
 Beyond the standard suite, PGP Tool ships a few **private-use extension algorithms**
@@ -17,7 +17,8 @@ compression. Messages produced with those extensions are only readable by this t
   - **Receive** tab — decrypt nested messages, verify signatures, save attachments,
     shows full metadata (algorithms, curves, hashes) and warns on failures.
   - **Key** tab — generate key pairs with a master key, multiple user IDs and an
-    arbitrary set of subkeys (RSA, NIST/ Brainpool curves, Ed25519, Ed448, X25519, X448).
+    arbitrary set of subkeys (RSA, NIST/ Brainpool curves, Ed25519, Ed448, X25519, X448,
+    and — opt-in — v6 / post-quantum keys).
   - **Advanced mode** (`-a`): multi-signer and multi-layer encryption UI, multiple
     user IDs, subkey reordering.
 - **Batch mode** (`-l`, `-g`, `-e`, `-d`) for scripting and headless use.
@@ -57,6 +58,10 @@ java -jar target/pgp-tool-<version>.jar [options]
 | `-a, --advanced`| Enable advanced multi-signer / multi-layer encryption and multiple user IDs |
 | `-p, --private` | Enable **private extension algorithms** (Serpent, ChaCha20-Poly1305, ASCON, XZ, SHA3) |
 | `--curve448`    | Enable **Ed448/X448 key generation** (not yet supported by gpg); reading/verifying foreign Ed448 material is always active |
+| `--v6`          | Generate **version 6 keys** (RFC 9580, experimental) |
+| `--pqc`         | Generate a **v6 post-quantum** key set (RFC 9980): ML-DSA-65+Ed25519 + ML-KEM-768+X25519 |
+| `--pqc-high`    | Generate the larger v6 post-quantum set: ML-DSA-87+Ed448 + ML-KEM-1024+X448 |
+| `--pqc-enc-subkey` | Add an ML-KEM-768+X25519 encryption subkey to a v4 key |
 | `-h, --help`    | Print usage |
 
 ### Batch mode
@@ -99,6 +104,29 @@ java -jar pgp-tool.jar -g \
   EC-brainpoolP512r1 | Ed25519 | Ed448 | X25519 | X448`, optionally followed by
   `:sign,encrypt,certify,authenticate` and `:EXP_SECONDS`. `Ed448`/`X448` need
   `--curve448`.
+
+##### Version 6 and post-quantum keys (experimental, opt-in)
+
+The default remains a **v4 key** for gpg interoperability. These flags are placed
+**before** the command (`pgp-tool --pqc -g ...`):
+
+| Flag | Effect |
+|------|--------|
+| `--v6` | v6 key (RFC 9580) with classical algorithms; v6 RSA must be ≥ 3072 bits, Ed25519/X25519 use their native algorithm tags |
+| `--pqc` | v6 key with ML-DSA-65+Ed25519 (master + signing subkey) and ML-KEM-768+X25519 (encryption subkey) |
+| `--pqc-high` | v6 key with ML-DSA-87+Ed448 and ML-KEM-1024+X448 |
+| `--pqc-enc-subkey` | keeps a **v4** key and adds only an ML-KEM-768+X25519 encryption subkey |
+
+The post-quantum algorithms can also be requested explicitly in `--master`/`--subkey`:
+`ML-DSA-65+Ed25519`, `ML-DSA-87+Ed448`, `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`,
+`SLH-DSA-SHAKE-256s`, `ML-KEM-768+X25519`, `ML-KEM-1024+X448`. SLH-DSA signatures are
+large (7.9–29.8 kB) and slow, so they are never part of a preset and must be chosen
+explicitly. Post-quantum signing keys cannot encrypt and KEM keys cannot sign.
+
+v6 and PQC keys are **not readable by gpg** (it rejects v6 packets); Sequoia 2.4+ / `sq`
+1.4+ support RFC 9980. Reading, decrypting and verifying foreign v6/PQC material is
+always enabled, regardless of these flags.
+
 - Writes `<name>-public.asc` and `<name>-secret.asc` (armored) into `--output`.
 
 #### Encrypt
@@ -115,7 +143,8 @@ java -jar pgp-tool.jar -e -i report.txt -o report.gpg \
     `--password` / `--password-file` (or `-` for stdin), never from the layer string.
   - Without `#id`, **every** encryption-capable key in the keyring is used (never
     Bouncy Castle's "last subkey"). `#id` selects exactly one key by short
-    (`0xABCDEF12`), full 16-hex, or 32-hex fingerprint.
+    (`0xABCDEF12`), full 16-hex, 32-hex fingerprint suffix, or the full 40/64-hex
+    fingerprint (v4/v6).
 - `ALGO`: AES-128/192/256, CAST5, Blowfish, Triple-DES, Twofish,
   Camellia-128/192/256; with `-p` also Serpent-128/192/256, ChaCha20-Poly1305, ASCON.
 - `--sign-key SPEC` (repeatable): `file[#id][:passphrase][:HASH]`; HASH is SHA-256
@@ -163,6 +192,9 @@ java -jar pgp-tool.jar -d -i report.gpg -o report.txt \
   support Curve 448 yet. Once gpg ships it, the gate can simply be lifted.
 - Custom extension tags (`100`–`104` AEAD ciphers, `128` XZ compression) are **not
   interoperable** with gpg: only this tool reads messages using them.
+- **v6 / post-quantum keys** (RFC 9580 / RFC 9980) are not readable by gpg yet; Sequoia
+  2.4+ does read them. v4 keys with an ML-KEM-768+X25519 subkey follow RFC 9980
+  Appendix A.2, which gpg also does not support.
 
 ## Security notes
 
