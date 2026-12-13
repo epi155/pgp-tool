@@ -138,6 +138,27 @@ public class KeyGeneratorService {
             if (subExp > 0) subHashed.setKeyExpirationTime(false, subExp);
             subHashed.setIssuerFingerprint(false, masterKeyPair.getPublicKey());
 
+            if (spec.isCanSign() || spec.isCanAuthenticate()) {
+                // RFC 9580 sec. 5.2.3.34 and 5.2.4: a signing-capable subkey should carry an
+                // embedded primary key binding signature (backsig, type 0x19), computed by the
+                // subkey over the primary key and the subkey. Without it Sequoia and GnuPG
+                // consider the subkey binding invalid and refuse to verify signatures made by
+                // the subkey. The backsig only covers the two key packets, so it can be
+                // embedded in the binding signature that PGPKeyRingGenerator creates below.
+                int subKeyAlgo = subKeyPair.getPublicKey().getAlgorithm();
+                int subKeyHash = signatureHash(spec);
+                PGPContentSignerBuilder subKeySignerBuilder =
+                        subKeyAlgo == PublicKeyAlgorithmTags.Ed448
+                                ? new Ed448PGPContentSignerBuilder(subKeyHash)
+                                : new JcaPGPContentSignerBuilder(subKeyAlgo, subKeyHash).setProvider("BC");
+                PGPSignatureGenerator backSigGen =
+                        new PGPSignatureGenerator(subKeySignerBuilder, subKeyPair.getPublicKey());
+                backSigGen.init(PGPSignature.PRIMARYKEY_BINDING, subKeyPair.getPrivateKey());
+                PGPSignature backSig = backSigGen.generateCertification(
+                        masterKeyPair.getPublicKey(), subKeyPair.getPublicKey());
+                subHashed.addEmbeddedSignature(false, backSig);
+            }
+
             ringGen.addSubKey(subKeyPair, subHashed.generate(), null);
             subKeyPairs.add(subKeyPair);
         }

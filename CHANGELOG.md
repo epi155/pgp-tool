@@ -81,6 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Newly generated certificates now embed a **primary key binding signature (backsig, type 0x19)**
+  in every signing-capable subkey binding: Sequoia and GnuPG otherwise treat the subkey binding
+  as invalid and refuse to verify signatures made by the subkey (`No binding signature at time …`,
+  `Bad Signatures: 1`). Signatures made by v4, v6 and PQC signing subkeys now verify in `sq` and gpg
 - v6 secret keys with a wrong or missing passphrase now report
   `password required for secret key 0x…` instead of leaking
   `Exception recovering AEAD protected private key material`; the AEAD failure is translated
