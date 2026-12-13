@@ -127,6 +127,12 @@ v6 and PQC keys are **not readable by gpg** (it rejects v6 packets); Sequoia 2.4
 1.4+ support RFC 9980. Reading, decrypting and verifying foreign v6/PQC material is
 always enabled, regardless of these flags.
 
+Messages addressed only to v6 keys are written as a **v2 SEIPD payload with v6 PKESK
+packets** (AEAD OCB), as RFC 9580 table 26 requires the packet versions to match; layers
+with a v4 recipient (or a non-AES / password / custom cipher) keep the v3 PKESK + v1 SEIPD
+form. ML-KEM-1024+X448 is v6-only and Sequoia rejects it in a v1 SEIPD message, so such a
+layer must be v6-only with AES-128/192/256 — encryption fails with a clear error otherwise.
+
 - Writes `<name>-public.asc` and `<name>-secret.asc` (armored) into `--output`.
 
 #### Encrypt
@@ -194,7 +200,8 @@ java -jar pgp-tool.jar -d -i report.gpg -o report.txt \
   interoperable** with gpg: only this tool reads messages using them.
 - **v6 / post-quantum keys** (RFC 9580 / RFC 9980) are not readable by gpg yet; Sequoia
   2.4+ does read them. v4 keys with an ML-KEM-768+X25519 subkey follow RFC 9980
-  Appendix A.2, which gpg also does not support.
+  Appendix A.2, which gpg also does not support. Messages to v6-only recipient sets use
+  v2 SEIPD + v6 PKESK and decrypt in `sq`.
 
 ## Security notes
 

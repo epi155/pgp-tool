@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Encrypted layers addressed to **v6 keys** are now written as a **v2 SEIPD payload with v6
+  PKESK packets** (AEAD OCB, 64 KiB chunks) instead of v3 PKESK + v1 SEIPD: RFC 9580
+  table 26 requires the versions to match, and Sequoia rejects ML-KEM-1024+X448 in a v1
+  SEIPD message. Layers with any v4 recipient, a non-AES cipher (v2 SEIPD is emitted for
+  AES-128/192/256 only), a password-only layer or a custom (private-use) cipher keep the
+  v3 PKESK + v1 SEIPD path. A layer combining ML-KEM-1024+X448 with v4 recipients or a
+  non-AES cipher fails with an explicit error instead of producing a message peers cannot read
 - Bouncy Castle 1.86 → 1.87 (adds RFC 9980 post-quantum algorithms and the
   `JcaAEADSecretKeyEncryptorBuilder` needed for v6 secret keys). Verified with v4 and v6
   sign/encrypt/decrypt, ML-DSA/ML-KEM/SLH-DSA round-trips, password layers, custom AEAD

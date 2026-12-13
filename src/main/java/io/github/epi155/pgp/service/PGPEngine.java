@@ -60,7 +60,7 @@ public class PGPEngine {
             for (PGPPublicKey key : encKeys) {
                 methods.add(createPublicKeyMethod(key));
             }
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, encKeys, methods)) {
                 writeInnerLayer(encOut, data, fileName, signKeys, signPassphrases,
                         compressionAlgorithm, hashAlgorithms, progress);
             }
@@ -76,7 +76,7 @@ public class PGPEngine {
             for (PGPPublicKey key : encKeys) {
                 methods.add(createPublicKeyMethod(key));
             }
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, encKeys, methods)) {
                 encOut.write(data);
             }
         }
@@ -89,7 +89,7 @@ public class PGPEngine {
         try (OutputStream armored = armor ? new ArmoredOutputStream(out) : out) {
             List<PGPKeyEncryptionMethodGenerator> methods = new ArrayList<>();
             methods.add(createPBEMethod(password, symmetricAlgorithm));
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, null, methods)) {
                 encOut.write(data);
             }
         }
@@ -103,7 +103,7 @@ public class PGPEngine {
         try (OutputStream armored = armor ? new ArmoredOutputStream(out) : out) {
             List<PGPKeyEncryptionMethodGenerator> methods = new ArrayList<>();
             methods.add(createPBEMethod(password, symmetricAlgorithm));
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, null, methods)) {
                 writeInnerLayer(encOut, data, fileName, signKeys, signPassphrases,
                         compressionAlgorithm, hashAlgorithms, progress);
             }
@@ -120,7 +120,7 @@ public class PGPEngine {
             for (PGPPublicKey key : encKeys) {
                 methods.add(createPublicKeyMethod(key));
             }
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, encKeys, methods)) {
                 writeInnerLayer(encOut, tarArchive, fileName, signKeys, signPassphrases,
                         compressionAlgorithm, hashAlgorithms, progress);
             }
@@ -146,7 +146,7 @@ public class PGPEngine {
         try (OutputStream armored = armor ? new ArmoredOutputStream(out) : out) {
             List<PGPKeyEncryptionMethodGenerator> methods = new ArrayList<>();
             methods.add(createPBEMethod(password, symmetricAlgorithm));
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, null, methods)) {
                 writeInnerLayer(encOut, tarArchive, fileName, signKeys, signPassphrases,
                         compressionAlgorithm, hashAlgorithms, progress);
             }
@@ -162,7 +162,7 @@ public class PGPEngine {
             for (PGPPublicKey key : encKeys) {
                 methods.add(createPublicKeyMethod(key));
             }
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, encKeys, methods)) {
                 writeInnerLayerRaw(encOut, tarArchive);
             }
         }
@@ -175,7 +175,7 @@ public class PGPEngine {
         try (OutputStream armored = armor ? new ArmoredOutputStream(out) : out) {
             List<PGPKeyEncryptionMethodGenerator> methods = new ArrayList<>();
             methods.add(createPBEMethod(password, symmetricAlgorithm));
-            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, methods)) {
+            try (OutputStream encOut = openEncrypt(symmetricAlgorithm, armored, null, methods)) {
                 writeInnerLayerRaw(encOut, tarArchive);
             }
         }
@@ -190,6 +190,7 @@ public class PGPEngine {
     }
 
     private OutputStream openEncrypt(int symmetricAlgorithm, OutputStream out,
+                                     List<PGPPublicKey> encKeys,
                                      List<PGPKeyEncryptionMethodGenerator> methods) throws Exception {
         if (CustomAlgorithms.isCustom(symmetricAlgorithm)) {
             CustomEncryptedDataGenerator gen = new CustomEncryptedDataGenerator(symmetricAlgorithm, new SecureRandom());
@@ -198,15 +199,72 @@ public class PGPEngine {
             }
             return gen.open(out);
         }
-        PGPEncryptedDataGenerator gen = new PGPEncryptedDataGenerator(
+        boolean v2Seipd = useV2Seipd(symmetricAlgorithm, encKeys);
+        JcePGPDataEncryptorBuilder encryptorBuilder =
                 new JcePGPDataEncryptorBuilder(symmetricAlgorithm)
-                        .setWithIntegrityPacket(true)
                         .setSecureRandom(new SecureRandom())
-                        .setProvider("BC"));
+                        .setProvider("BC");
+        if (v2Seipd) {
+            // RFC 9580 sec. 10.3.2.1: a v2 SEIPD payload is preceded by v6 PKESK packets only.
+            // BC emits the v6 PKESK (32-octet fingerprint recipient) when the data encryptor
+            // is a v2 SEIPD AEAD builder, see PublicKeyKeyEncryptionMethodGenerator.generate().
+            encryptorBuilder.setWithAEAD(AEADAlgorithmTags.OCB, 16).setUseV6AEAD();
+        } else {
+            encryptorBuilder.setWithIntegrityPacket(true);
+        }
+        PGPEncryptedDataGenerator gen = new PGPEncryptedDataGenerator(encryptorBuilder);
         for (PGPKeyEncryptionMethodGenerator method : methods) {
             gen.addMethod(method);
         }
         return gen.open(out, new byte[CHUNK_SIZE]);
+    }
+
+    /**
+     * Whether the encrypted layer has to be written as a v2 SEIPD payload (with v6 PKESK packets).
+     * <p>
+     * A v2 SEIPD payload requires an AEAD cipher and may only be preceded by v6 PKESK packets, so
+     * it is used only when every recipient key is a v6 key. v6 keys advertise support for v2 SEIPD
+     * in their Features subpacket (RFC 9580 sec. 5.2.3.32), so this is safe.
+     * <p>
+     * ML-KEM-1024+X448 (RFC 9980) is only usable with v6 keys and receivers such as Sequoia reject
+     * it in a v1 SEIPD message, so a layer containing such a recipient must be v2 SEIPD - otherwise
+     * we fail instead of silently producing a message the peer cannot read.
+     */
+    private boolean useV2Seipd(int symmetricAlgorithm, List<PGPPublicKey> encKeys) throws PGPException {
+        boolean allV6 = encKeys != null && !encKeys.isEmpty();
+        if (allV6) {
+            for (PGPPublicKey key : encKeys) {
+                if (key.getVersion() < 6) {
+                    allV6 = false;
+                    break;
+                }
+            }
+        }
+        boolean v2Seipd = isV2SeipdCipher(symmetricAlgorithm) && allV6;
+        if (!v2Seipd && encKeys != null) {
+            for (PGPPublicKey key : encKeys) {
+                if (key.getAlgorithm() == PublicKeyAlgorithmTags.MLKEM1024_X448) {
+                    throw new PGPException("ML-KEM-1024+X448 requires a v2 SEIPD message "
+                            + "(RFC 9980 sec. 4.3.2), which needs a v6-only recipient list and "
+                            + "AES-128, AES-192 or AES-256 as symmetric algorithm");
+                }
+            }
+        }
+        return v2Seipd;
+    }
+
+    private static boolean isV2SeipdCipher(int symmetricAlgorithm) {
+        // v2 SEIPD (RFC 9580 sec. 5.13.2) is AEAD-only. We emit OCB, which interoperates for
+        // AES in every implementation we tested; Camellia+OCB v2 SEIPD messages are rejected
+        // by Sequoia (Camellia stays on the v1 SEIPD path), so only AES selects v2 SEIPD.
+        switch (symmetricAlgorithm) {
+            case SymmetricKeyAlgorithmTags.AES_128:
+            case SymmetricKeyAlgorithmTags.AES_192:
+            case SymmetricKeyAlgorithmTags.AES_256:
+                return true;
+            default:
+                return false;
+        }
     }
 
     private OutputStream openCompressedData(OutputStream out, int compressionAlgorithm) throws IOException {
