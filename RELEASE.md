@@ -8,8 +8,30 @@ calcola lo SHA-256 e crea la Release con i file allegati.
 ## Prerequisiti
 
 - Working tree **pulito** (nessuna modifica non committata).
-- `mvn` disponibile in locale (la release usa `mvn release:prepare`).
+- `mvn` disponibile in locale (le release future usano `mvn release:prepare`, vedi sotto).
 - Branch attivo: `master`.
+
+## Rilascio con versione già impostata nel pom (es. 1.1.0)
+
+Quando la versione di release (`X.Y.Z`, senza `-SNAPSHOT`) è già nel pom (es. `1.1.0`):
+
+1. Committare `release vX.Y.Z` con pom `X.Y.Z` e CHANGELOG datato
+   (`## [X.Y.Z] - YYYY-MM-DD`), e verificare la build:
+   `mvn -o clean package -DskipTests` → `target/pgp-tool-X.Y.Z.jar`.
+2. Il giorno della release creare il tag **annotato** sul commit di release
+   (non su `HEAD` se nel frattempo ci sono altri commit) e pushare:
+   ```bash
+   git tag -a vX.Y.Z -m "release vX.Y.Z" <sha-commit-release>
+   git push origin master
+   git push origin vX.Y.Z
+   ```
+   Il push del tag avvia il workflow come nel passo 2 sotto.
+3. Subito dopo il tag, committare il "next baseline" che riporta il pom a
+   `X.Y.(Z+1)-SNAPSHOT`; è il commit `next baseline` (es. `0f93a3c` dopo la 1.0.1).
+   Da quel momento `mvn release:prepare` torna utilizzabile per le release successive.
+
+`mvn release:prepare` **non** può essere usato sulla versione RELEASE: pretende
+`X.Y.Z-SNAPSHOT` nel pom.
 
 ## Passo 1 — Rilasciare con `mvn release:prepare`
 

@@ -3,8 +3,8 @@
 ## Build & run
 
 - **Compile**: `mvn compile`
-- **Package fat JAR**: `mvn package` → `target/pgp-tool-1.0.1-SNAPSHOT.jar` (shaded)
-- **Run**: `java -jar target/pgp-tool-1.0.1-SNAPSHOT.jar [flags]` or `mvn exec:java`
+- **Package fat JAR**: `mvn package` → `target/pgp-tool-1.1.0.jar` (shaded)
+- **Run**: `java -jar target/pgp-tool-1.1.0.jar [flags]` or `mvn exec:java`
 - **No tests** — no test framework, no test files.
 
 ## Release (GitHub Actions)

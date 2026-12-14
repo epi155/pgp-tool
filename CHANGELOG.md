@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
 ### Added
 
 - **OpenPGP v6 key generation (RFC 9580, experimental, opt-in)** via `--v6` (or the advanced-mode GUI checkbox): 256-bit fingerprints, native Ed25519 (27) / X25519 (25) algorithm tags, a Direct Key signature carrying key flags/features/preferences, SEIPDv2 feature + preferred AEAD ciphersuites, RSA keys of at least 3072 bits, and AEAD-protected (OCB/AES-256/Argon2) secret keys. Default key generation remains v4 for gpg interoperability
